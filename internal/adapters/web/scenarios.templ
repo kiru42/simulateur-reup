@@ -1,0 +1,107 @@
+package web
+
+import (
+	"fmt"
+	"github.com/kiru42/simulateur-reup/internal/app"
+	"github.com/kiru42/simulateur-reup/internal/domain"
+)
+
+templ scenariosPage(p page, list []app.ScenarioResult) {
+	@appLayout(p) {
+		@scenarioList(list)
+	}
+}
+
+// yearOrNever names a year of a simulation; 0 stands for none.
+func yearOrNever(n int) string {
+	if n == 0 {
+		return "jamais"
+	}
+	return fmt.Sprintf("année %d", n)
+}
+
+func planSummary(p domain.Plan) string {
+	s := fmt.Sprintf("%s par an, %d millésimes sur %d ans, multiple %s", euros(p.Commitment*100), p.Vintages, p.Horizon, decimal(float64(p.Multiple)/100, 2))
+	if p.Vintages == 1 {
+		s = fmt.Sprintf("%s, un seul millésime sur %d ans, multiple %s", euros(p.Commitment*100), p.Horizon, decimal(float64(p.Multiple)/100, 2))
+	}
+	switch p.Delay {
+	case 0:
+	case 1:
+		s += ", distributions en retard d'un an"
+	default:
+		s += fmt.Sprintf(", distributions en retard de %d ans", p.Delay)
+	}
+	if p.Dividends > 0 {
+		s += ", " + dividends(p)
+	}
+	if p.Payout > 0 {
+		s += fmt.Sprintf(", %s versés par an", euros(p.Payout*100))
+	}
+	s += keeping(p)
+	switch p.Extra {
+	case domain.ExtraOne:
+		s += ", un millésime de plus quand la trésorerie le permet"
+	case domain.ExtraMax:
+		s += ", le maximum de millésimes que la trésorerie permet"
+	}
+	return s
+}
+
+// scenarioList is what deleting a scenario replaces.
+templ scenarioList(list []app.ScenarioResult) {
+	<div id="scenario-list">
+		if len(list) == 0 {
+			<div class="flex flex-col items-start gap-4">
+				<p class="text-slate-600">Aucun scénario pour l'instant. Réglez une simulation, puis enregistrez-la pour la comparer ici.</p>
+				<a href="/" class="btn-primary">Faire une simulation</a>
+			</div>
+		} else {
+			<div class="relative overflow-x-auto rounded-xl border border-slate-200 bg-white">
+				<table class="w-full min-w-5xl text-sm">
+					<thead class="border-b border-slate-200 text-left text-slate-600">
+						<tr>
+							<th scope="col" class="px-4 py-3 font-medium">Scénario</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Effort maximal</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Autofinancé dès</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Versé au total</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Manque de trésorerie</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Trésorerie finale</th>
+							<th scope="col" class="px-4 py-3 text-right font-medium">Valeur estimée finale</th>
+							<th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100">
+						for _, r := range list {
+							<tr>
+								<td class="px-4 py-3">
+									<a href={ templ.SafeURL(planURL(r.Plan.Input())) } class="link break-words">{ r.Name }</a>
+									<p class="mt-0.5 text-slate-600">{ planSummary(r.Plan) }</p>
+								</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap tabular-nums">{ euros(r.Simulation.MaxEffort) }</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap">{ yearOrNever(r.Simulation.SelfFunded) }</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap tabular-nums">{ euros(r.Simulation.TotalPayout) }</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap tabular-nums">{ euros(r.Simulation.Shortfall) }</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap tabular-nums">{ euros(r.Simulation.Last().Cash) }</td>
+								<td class="px-4 py-3 text-right whitespace-nowrap tabular-nums">{ euros(r.Simulation.Last().Value) }</td>
+								<td class="px-4 py-3 text-right">
+									<button
+										type="button"
+										hx-delete={ fmt.Sprintf("/scenarios/%d", r.ID) }
+										hx-confirm={ "Supprimer « " + r.Name + " » ?" }
+										hx-target="#scenario-list"
+										hx-swap="outerHTML"
+										aria-label={ "Supprimer : " + r.Name }
+										class="btn"
+									>
+										Supprimer
+									</button>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
+}

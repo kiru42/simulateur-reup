@@ -1,0 +1,397 @@
+package web
+
+import (
+	"fmt"
+	"github.com/kiru42/simulateur-reup/internal/domain"
+)
+
+const reUpPage = "https://www.altaroc.pe/private-equity/re-up"
+
+const vintagePage = "https://www.altaroc.pe/en/resources/video-articles/presentation-re-up"
+
+templ simulatorPage(p page, o outcome) {
+	@appLayout(p) {
+		<div class="grid items-start gap-8 lg:grid-cols-[17rem_minmax(0,1fr)]">
+			@planForm(o)
+			<div id="results" class="flex min-w-0 flex-col gap-10">
+				@results(p, o)
+			</div>
+		</div>
+		@assumptions()
+	}
+}
+
+// planForm asks for the results again at every change. Without JavaScript it
+// has a button.
+templ planForm(o outcome) {
+	<form
+		action="/"
+		method="get"
+		hx-get="/simulation"
+		hx-trigger="input delay:250ms, submit"
+		hx-target="#results"
+		hx-sync="this:replace"
+		class="card flex flex-col gap-5 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto"
+	>
+		<h2 class="font-semibold">Le programme</h2>
+		@planField("commitment", "Engagement par millésime, en euros", "numeric", o.Input.Commitment, "Le même montant chaque année.", o.Errors)
+		@planField("vintages", "Nombre de millésimes souscrits", "numeric", o.Input.Vintages, "Un par an à partir de l'année 1.", o.Errors)
+		@planField("horizon", "Durée simulée, en années", "numeric", o.Input.Horizon, "De 5 à 40 ans.", o.Errors)
+		@planField("multiple", "Multiple de l'engagement", "decimal", o.Input.Multiple, "1,7 chez Altaroc : 170 € distribués pour 100 € engagés. En dessous de 1, vous perdez de l'argent.", o.Errors)
+		<div class="flex flex-col gap-1.5">
+			<label for="delay" class="text-sm font-medium text-slate-700">Retard des distributions</label>
+			<select id="delay" name="delay" autocomplete="off" aria-describedby="delay-hint" class="input">
+				for n, label := range []string{"Aucun", "1 an", "2 ans", "3 ans"} {
+					<option value={ fmt.Sprint(n) } selected?={ o.Input.Delay == fmt.Sprint(n) }>{ label }</option>
+				}
+			</select>
+			<p id="delay-hint" class="text-xs text-slate-600">Pour tester un calendrier moins favorable.</p>
+		</div>
+		<h2 class="border-t border-slate-200 pt-5 font-semibold">La holding</h2>
+		@planField("dividends", "Dividendes reçus par la holding, en euros par an", "numeric", o.Input.Dividends, "Encaissés chaque année dès l'année 1, nets d'impôt.", o.Errors)
+		@planField("dividends_end", "Dernière année de dividendes", "numeric", o.Input.DividendsEnd, "Par exemple 10 pour les arrêter après l'année 10. Vide : ils ne s'arrêtent pas.", o.Errors)
+		@planField("payout", "Dividende que vous vous versez, en euros par an", "numeric", o.Input.Payout, "Sorti de la holding chaque année, avant votre impôt personnel.", o.Errors)
+		@planField("payout_start", "Première année de versement", "numeric", o.Input.PayoutStart, "Vide : dès que la trésorerie peut tenir ce versement jusqu'au bout.", o.Errors)
+		@planField("reserve", "Trésorerie à garder, en %", "numeric", o.Input.Reserve, "Part du cash dans la holding (cash + parts). Limite les millésimes supplémentaires et le début automatique de votre dividende.", o.Errors)
+		<div class="flex flex-col gap-1.5">
+			<label for="extra" class="text-sm font-medium text-slate-700">Millésimes supplémentaires</label>
+			<select id="extra" name="extra" autocomplete="off" aria-describedby="extra-hint" class="input">
+				for n, label := range []string{"Aucun", "Un de plus par an", "Le maximum possible"} {
+					<option value={ fmt.Sprint(n) } selected?={ o.Input.Extra == fmt.Sprint(n) }>{ label }</option>
+				}
+			</select>
+			<p id="extra-hint" class="text-xs text-slate-600">Pris seulement les années où la trésorerie projetée le permet, chacun du même montant.</p>
+		</div>
+		<noscript><button type="submit" class="btn-primary">Calculer</button></noscript>
+	</form>
+}
+
+templ planField(name, label, mode, value, hint string, errs domain.FieldErrors) {
+	<div class="flex flex-col gap-1.5">
+		<label for={ name } class="text-sm font-medium text-slate-700">{ label }</label>
+		<input
+			id={ name }
+			name={ name }
+			type="text"
+			inputmode={ mode }
+			autocomplete="off"
+			value={ value }
+			aria-describedby={ name + "-hint" }
+			if errs[name] != "" {
+				aria-invalid="true"
+			}
+			class="input tabular-nums"
+		/>
+		<p id={ name + "-hint" } class="text-xs text-slate-600">{ hint }</p>
+	</div>
+}
+
+// results is what changing the plan replaces.
+templ results(p page, o outcome) {
+	if o.Simulation == nil {
+		<div role="alert" class="card border-red-300">
+			<h2 class="font-semibold">Ces hypothèses ne peuvent pas être simulées</h2>
+			<ul class="mt-2 list-disc pl-5 text-sm text-red-800">
+				for _, field := range []string{"commitment", "vintages", "horizon", "multiple", "delay", "dividends", "dividends_end", "payout", "payout_start", "reserve", "extra"} {
+					if o.Errors[field] != "" {
+						<li>{ o.Errors[field] }</li>
+					}
+				}
+			</ul>
+		</div>
+	} else {
+		@summary(o.Simulation)
+		@holding(o.Simulation)
+		<section class="flex flex-col gap-3">
+			<h2 class="text-lg font-semibold">Qui paie les appels de fonds</h2>
+			@legend([]legendItem{{"bg-pocket", "De votre poche"}, {"bg-reinvested", "Distributions réinvesties"}, {"bg-surplus", "Distributions excédentaires"}})
+			@chartView(flowChart(o.Simulation))
+		</section>
+		<section class="flex flex-col gap-3">
+			<h2 class="text-lg font-semibold">Trésorerie de la holding et valeur des parts</h2>
+			@legend([]legendItem{{"bg-surplus", "Trésorerie de la holding"}, {"bg-pocket", "Solde du programme seul"}, {"bg-reinvested", "Valeur estimée des parts"}})
+			@chartView(wealthChart(o.Simulation))
+		</section>
+		@yearTable(o.Simulation)
+		if p.User != nil {
+			@saveForm(p.CSRF, o.Input, o.Save)
+		} else {
+			<p class="text-sm text-slate-600">
+				<a href="/login" class="link">Connectez-vous</a> pour enregistrer des scénarios et les comparer.
+			</p>
+		}
+	}
+}
+
+templ summary(s *domain.Simulation) {
+	<section class="flex flex-col gap-6">
+		<p class="max-w-[32ch] text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl">
+			if s.PayoutFrom > 0 && s.PayoutKept {
+				Vous pouvez vous verser { euros(s.Plan.Payout * 100) } par an dès l'année { fmt.Sprint(s.PayoutFrom) }.
+			} else if s.PayoutFrom > 0 {
+				Vous verser { euros(s.Plan.Payout * 100) } par an dès l'année { fmt.Sprint(s.PayoutFrom) } met la holding à découvert.
+			} else if s.Plan.Payout > 0 {
+				La holding ne peut pas vous verser { euros(s.Plan.Payout * 100) } par an.
+			} else if s.Extras > 0 {
+				La holding peut prendre { count(s.Plan.Vintages + s.Extras) } millésimes en { fmt.Sprint(s.Plan.Vintages) } ans, au lieu de { fmt.Sprint(s.Plan.Vintages) }.
+			} else {
+				Vous sortez au plus { euros(s.MaxEffort) } de votre poche.
+				if s.SelfFunded > 0 {
+					Dès l'année { fmt.Sprint(s.SelfFunded) }, les distributions paient tous les appels de fonds.
+				} else {
+					Les distributions ne suffisent jamais à payer tous les appels de fonds.
+				}
+			}
+		</p>
+		<dl class="grid gap-x-8 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+			@figure("Total des appels de fonds", euros(s.TotalCalls), fmt.Sprintf("dont %d %% payés par les distributions", s.ReinvestedShare()))
+			if s.Breakeven > 0 {
+				@figure("Solde positif", fmt.Sprintf("dès l'année %d", s.Breakeven), "vous avez récupéré tout ce que vous avez versé")
+			} else {
+				@figure("Solde positif", "pas encore", fmt.Sprintf("au bout de %d ans", s.Plan.Horizon))
+			}
+			@figure(fmt.Sprintf("Solde du programme en année %d", s.Plan.Horizon), euros(s.Last().Balance), "excédents reçus moins versements, sans les dividendes")
+			@figure(fmt.Sprintf("Parts en année %d", s.Plan.Horizon), euros(s.Last().Value), "valeur estimée, non garantie")
+		</dl>
+	</section>
+}
+
+// dividends describes what the holding receives.
+func dividends(p domain.Plan) string {
+	s := euros(p.Dividends*100) + " de dividendes par an"
+	if p.DividendsEnd > 0 {
+		s += fmt.Sprintf(" jusqu'à l'année %d", p.DividendsEnd)
+	}
+	return s
+}
+
+// holding tells whether the dividends are enough to follow the calls.
+templ holding(s *domain.Simulation) {
+	<section class="card flex flex-col gap-2">
+		<h2 class="text-lg font-semibold">Trésorerie de la holding</h2>
+		<p class="max-w-prose">
+			if s.Plan.Dividends == 0 {
+				Sans dividendes, la holding doit avoir { euros(s.Shortfall) } au départ pour tout payer.
+			} else if s.Shortfall > 0 {
+				Avec { dividends(s.Plan) }, il manque jusqu'à { euros(s.Shortfall) } à la holding,
+				en année { fmt.Sprint(s.ShortfallYear) }. C'est la trésorerie à avoir au départ pour tout payer.
+			} else {
+				Avec { dividends(s.Plan) }, la holding paie tout sans autre apport.
+			}
+		</p>
+		if s.PayoutFrom > 0 {
+			<p class="max-w-prose">
+				Elle vous verse <strong class="font-semibold">{ euros(s.TotalPayout) }</strong> au total, de l'année { fmt.Sprint(s.PayoutFrom) } à l'année { fmt.Sprint(s.Plan.Horizon) }.
+			</p>
+		} else if s.Plan.Payout > 0 {
+			<p class="max-w-prose">
+				Aucune année de départ ne lui permet de vous verser cette somme chaque année jusqu'à l'année { fmt.Sprint(s.Plan.Horizon) }. Essayez un montant plus bas.
+			</p>
+		}
+		if s.Single != nil {
+			@extraVintages(s)
+		}
+		if s.LateShortfall > s.Shortfall && (s.Extras > 0 || s.PayoutFrom > 0) {
+			<p class="max-w-prose border-l-4 border-pocket pl-3">
+				Si toutes les distributions arrivaient un an plus tard que prévu, sans rien changer à ce plan, il manquerait
+				jusqu'à { euros(s.LateShortfall) }, en année { fmt.Sprint(s.LateYear) }.
+			</p>
+		}
+		<p class="max-w-prose">
+			En année { fmt.Sprint(s.Plan.Horizon) }, il lui reste <strong class="font-semibold">{ euros(s.Last().Cash) }</strong> de trésorerie, en plus de ses parts.
+			if s.CallsLeft > 0 {
+				Il lui restera { euros(s.CallsLeft) } d'appels de fonds à payer les années suivantes.
+			}
+		</p>
+	</section>
+}
+
+// keeping reminds of the reserve, if there is one.
+func keeping(p domain.Plan) string {
+	if p.Reserve == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", en gardant au moins %d %% de cash", p.Reserve)
+}
+
+// extraVintages tells how many vintages the treasury allowed each year, and
+// what they change.
+templ extraVintages(s *domain.Simulation) {
+	if s.Extras == 0 {
+		<p class="max-w-prose">Sa trésorerie ne permet jamais de prendre un millésime supplémentaire{ keeping(s.Plan) }.</p>
+	} else {
+		<p class="max-w-prose">
+			Sa trésorerie permet des millésimes supplémentaires dès l'année { fmt.Sprint(s.FirstExtra) }, { count(s.Extras) } au total{ keeping(s.Plan) }.
+			Sans eux, elle finirait avec { euros(s.Single.Last().Cash) } de trésorerie et { euros(s.Single.Last().Value) } de parts,
+			au lieu de { euros(s.Last().Cash) } et { euros(s.Last().Value) }.
+		</p>
+		<div class="relative overflow-x-auto">
+			<table class="text-right text-sm tabular-nums">
+				<tr class="text-slate-600">
+					<th scope="row" class="py-1 pr-3 text-left font-medium">Année</th>
+					for _, y := range s.Years[:s.Plan.Vintages] {
+						<th scope="col" class="px-1.5 py-1 font-normal">{ fmt.Sprint(y.Number) }</th>
+					}
+				</tr>
+				<tr class="border-t border-slate-200">
+					<th scope="row" class="py-1 pr-3 text-left font-medium">Millésimes</th>
+					for _, y := range s.Years[:s.Plan.Vintages] {
+						<td class="px-1.5 py-1 font-semibold">{ count(y.Commitments) }</td>
+					}
+				</tr>
+			</table>
+		</div>
+	}
+}
+
+templ figure(label, value, detail string) {
+	<div>
+		<dt class="text-sm text-slate-600">{ label }</dt>
+		<dd class="mt-0.5 text-xl font-semibold whitespace-nowrap">{ value }</dd>
+		<dd class="text-xs text-slate-600">{ detail }</dd>
+	</div>
+}
+
+type legendItem struct{ Class, Label string }
+
+templ legend(items []legendItem) {
+	<ul class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-700">
+		for _, item := range items {
+			<li class="flex items-center gap-2">
+				<span aria-hidden="true" class={ "size-3 rounded-sm", item.Class }></span>
+				{ item.Label }
+			</li>
+		}
+	</ul>
+}
+
+func px(n float64) string { return fmt.Sprintf("%.1f", n) }
+
+// chartView draws a chart; app.js shows a band's data-tip under the pointer.
+// The table below the charts has the same figures.
+templ chartView(c chart) {
+	<div class="overflow-x-auto">
+		<svg viewBox={ fmt.Sprintf("0 0 %g %g", chartWidth, chartHeight) } role="img" aria-label={ c.Title } class="w-full min-w-160 text-[11px]">
+			for _, t := range c.Ticks {
+				<line x1={ px(plotLeft) } x2={ px(plotRight) } y1={ px(t.Y) } y2={ px(t.Y) } class={ templ.KV("stroke-slate-500", t.Zero), templ.KV("stroke-slate-200", !t.Zero) }></line>
+				<text x={ px(plotLeft - 8) } y={ px(t.Y + 4) } text-anchor="end" class="fill-slate-600 tabular-nums">{ t.Label }</text>
+			}
+			for _, b := range c.Bands {
+				<text x={ px(b.Center) } y={ px(plotBottom + 32) } text-anchor="middle" class="fill-slate-600 tabular-nums">{ b.Label }</text>
+			}
+			for _, s := range c.Bars {
+				<path d={ s.Path } class={ s.Class }></path>
+			}
+			for _, s := range c.Lines {
+				<path d={ s.Path } fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" class={ s.Class }></path>
+			}
+			for _, l := range c.Labels {
+				<text x={ px(l.X) } y={ px(l.Y) } text-anchor={ l.Anchor } class="fill-slate-900 font-semibold">{ l.Text }</text>
+			}
+			for _, b := range c.Bands {
+				<rect x={ px(b.X) } y={ px(plotTop) } width={ px(b.Width) } height={ px(plotBottom - plotTop) } data-tip={ b.Tip } class="fill-slate-900 opacity-0 hover:opacity-5"></rect>
+			}
+		</svg>
+	</div>
+}
+
+templ yearTable(s *domain.Simulation) {
+	<details>
+		<summary class="link cursor-pointer">Voir le détail année par année</summary>
+		<div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+			<table class="w-full text-right text-sm tabular-nums">
+				<thead class="border-b border-slate-200 text-slate-600">
+					<tr>
+						for _, label := range []string{"Année", "Nouveaux engagements", "Appels de fonds", "Distributions", "De votre poche", "Excédent reçu", "Solde du programme", "Dividendes reçus", "Versé à vous", "Trésorerie holding", "Part de cash", "Valeur estimée"} {
+							<th scope="col" class="px-3 py-2 font-medium">{ label }</th>
+						}
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100">
+					for _, y := range s.Years {
+						<tr>
+							<th scope="row" class="px-3 py-1.5 font-medium">{ fmt.Sprint(y.Number) }</th>
+							<td class="px-3 py-1.5">{ count(y.Commitments) }</td>
+							for _, cents := range []int64{y.Call, y.Distribution, y.Pocket, y.Surplus, y.Balance, y.Dividend, y.Payout, y.Cash} {
+								<td class="px-3 py-1.5 whitespace-nowrap">{ euros(cents) }</td>
+							}
+							<td class="px-3 py-1.5 whitespace-nowrap">{ fmt.Sprintf("%d %%", y.CashShare()) }</td>
+							<td class="px-3 py-1.5 whitespace-nowrap">{ euros(y.Value) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		<p class="mt-2 text-sm text-slate-600">
+			Rendement annuel d'un millésime avec ces hypothèses : { decimal(s.Rate*100, 1) } %.
+		</p>
+	</details>
+}
+
+templ saveForm(csrf string, in domain.PlanInput, f form) {
+	<form
+		action="/scenarios"
+		method="post"
+		hx-post="/scenarios"
+		hx-swap="outerHTML"
+		hx-disabled-elt="find button[type=submit]"
+		class="flex max-w-lg items-start gap-3"
+	>
+		<input type="hidden" name="_csrf" value={ csrf }/>
+		<input type="hidden" name="commitment" value={ in.Commitment }/>
+		<input type="hidden" name="vintages" value={ in.Vintages }/>
+		<input type="hidden" name="horizon" value={ in.Horizon }/>
+		<input type="hidden" name="multiple" value={ in.Multiple }/>
+		<input type="hidden" name="delay" value={ in.Delay }/>
+		<input type="hidden" name="dividends" value={ in.Dividends }/>
+		<input type="hidden" name="dividends_end" value={ in.DividendsEnd }/>
+		<input type="hidden" name="payout" value={ in.Payout }/>
+		<input type="hidden" name="payout_start" value={ in.PayoutStart }/>
+		<input type="hidden" name="reserve" value={ in.Reserve }/>
+		<input type="hidden" name="extra" value={ in.Extra }/>
+		<div class="grow">
+			@input(field{Name: "name", Label: "Nom du scénario", Type: "text", Autocomplete: "off"}, f)
+		</div>
+		<button type="submit" class="btn-primary mt-6.5">Enregistrer</button>
+	</form>
+}
+
+// assumptions tells what comes from Altaroc and what this app supposes.
+templ assumptions() {
+	<section class="grid gap-8 border-t border-slate-200 pt-8 text-sm leading-relaxed text-slate-700 md:grid-cols-2">
+		<div class="max-w-prose">
+			<h2 class="text-base font-semibold text-slate-900">Ce qui vient d'Altaroc</h2>
+			<ul class="mt-2 list-disc space-y-1.5 pl-5">
+				<li>
+					Pour 100 000 € engagés chaque année, les flux nets de
+					<a href={ reUpPage } class="link">l'illustration du programme Re-Up</a> : un effort de 310 000 € au plus,
+					l'autofinancement en année 7, puis 70 000 € par an dès l'année 10.
+				</li>
+				<li>
+					Pour un millésime, <a href={ vintagePage } class="link">des appels de 20 % par an pendant cinq ans</a>
+					et environ 1,7 fois l'engagement distribué.
+				</li>
+			</ul>
+		</div>
+		<div class="max-w-prose">
+			<h2 class="text-base font-semibold text-slate-900">Ce que ce simulateur suppose</h2>
+			<ul class="mt-2 list-disc space-y-1.5 pl-5">
+				<li>Le calendrier des distributions d'un millésime est déduit des flux ci-dessus : 10, 10, 40, 40, 25, 25 et 20 % de l'engagement, de l'année 4 à l'année 10.</li>
+				<li>Un autre multiple change toutes les distributions dans la même proportion. Tous les millésimes se comportent de la même façon.</li>
+				<li>La valeur des parts est estimée avec le rendement annuel du millésime. Elle ne correspond pas à une valeur publiée.</li>
+				<li>Les dividendes de la holding sont une hypothèse à vous : le même montant chaque année jusqu'à la dernière, et une trésorerie vide au départ.</li>
+				<li>La part de cash à garder se compte sur la trésorerie et la valeur estimée des parts. Les millésimes annuels passent avant elle : les premières années peuvent être en dessous.</li>
+				<li>Ce que vous vous versez passe avant les millésimes supplémentaires, et s'arrête à la fin de la durée simulée.</li>
+				<li>
+					Un millésime supplémentaire est pris, le plus tôt possible, si la trésorerie projetée ne passe pas sous zéro, ou sous la part de cash à garder, chaque année jusqu'au dernier appel de fonds, millésimes
+					annuels compris. Cette projection compte sur les distributions à venir : si elles tardent, l'engagement reste dû.
+				</li>
+				<li>Les flux du programme sont avant impôt. La trésorerie n'est pas placée et la holding n'a aucune autre dépense.</li>
+			</ul>
+		</div>
+		<p class="max-w-prose md:col-span-2">
+			Ce n'est pas le simulateur officiel d'Altaroc, ni un conseil en investissement. Le private equity comporte un risque de perte en
+			capital et bloque l'argent environ dix ans. Souscrire un nouveau millésime reste une décision à prendre chaque année.
+		</p>
+	</section>
+}

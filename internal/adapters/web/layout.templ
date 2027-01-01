@@ -1,0 +1,158 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+)
+
+// 422 answers carry form errors: htmx swaps them like a 200. Other errors
+// raise a toast (see app.js). No eval nor inline style: the content security
+// policy forbids them.
+const htmxConfig = `{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}],"historyCacheSize":0,"allowEval":false,"includeIndicatorStyles":false}`
+
+templ head(p page) {
+	<meta charset="utf-8"/>
+	<meta name="viewport" content="width=device-width, initial-scale=1"/>
+	<title>{ p.Title } · { p.AppName }</title>
+	<link rel="icon" href={ asset("favicon.svg") } type="image/svg+xml"/>
+	<link rel="stylesheet" href={ asset("app.css") }/>
+	<meta name="htmx-config" content={ htmxConfig }/>
+	<script src={ asset("htmx.min.js") } defer></script>
+	<script src={ asset("app.js") } defer></script>
+}
+
+templ toast(p page) {
+	<div
+		id="toast"
+		role="status"
+		aria-live="polite"
+		data-flash={ p.Flash }
+		class="pointer-events-none fixed right-4 bottom-4 z-40 max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-sm text-white opacity-0 shadow-lg transition-opacity"
+	></div>
+}
+
+// appLayout is the chrome of every page but the sign-in ones; children is the page's content.
+templ appLayout(p page) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		<head>
+			@head(p)
+		</head>
+		<body
+			class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased"
+			hx-boost="true"
+			hx-headers={ csrfHeaders(p.CSRF) }
+		>
+			<header class="border-b border-slate-200 bg-white">
+				<div class="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 whitespace-nowrap">
+					<nav class="flex min-w-0 items-center gap-1" aria-label="Navigation principale">
+						<a href="/" class="mr-3 truncate font-semibold tracking-tight">{ p.AppName }</a>
+						if p.User != nil {
+							@navLink(p, "/scenarios", "Mes scénarios")
+							@navLink(p, "/account", "Compte")
+						}
+					</nav>
+					if p.User != nil {
+						<form action="/logout" method="post">
+							<input type="hidden" name="_csrf" value={ p.CSRF }/>
+							<button type="submit" class="btn">Se déconnecter</button>
+						</form>
+					} else {
+						<a href="/login" class="btn">Se connecter</a>
+					}
+				</div>
+			</header>
+			<main class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8">
+				<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+				{ children... }
+			</main>
+			@toast(p)
+		</body>
+	</html>
+}
+
+templ navLink(p page, href, label string) {
+	if strings.HasPrefix(p.Path, href) {
+		<a href={ templ.SafeURL(href) } aria-current="page" class="rounded-md bg-slate-100 px-3 py-2 text-sm font-medium">{ label }</a>
+	} else {
+		<a href={ templ.SafeURL(href) } class="rounded-md px-3 py-2 text-sm text-slate-600 hover:text-slate-900">{ label }</a>
+	}
+}
+
+// guestLayout frames the sign-in and sign-up forms.
+templ guestLayout(p page) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		<head>
+			@head(p)
+		</head>
+		<body
+			class="bg-slate-50 font-sans text-slate-900 antialiased"
+			hx-boost="true"
+			hx-headers={ csrfHeaders(p.CSRF) }
+		>
+			<main class="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center gap-6 px-4 py-12">
+				<div class="flex flex-col gap-1 text-center">
+					<p class="text-sm text-slate-500">{ p.AppName }</p>
+					<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+				</div>
+				<div class="card">
+					{ children... }
+				</div>
+			</main>
+			@toast(p)
+		</body>
+	</html>
+}
+
+templ errorPage(p page, code int, message string) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		<head>
+			@head(p)
+		</head>
+		<body class="flex min-h-screen items-center justify-center bg-slate-50 px-4 font-sans text-slate-900 antialiased">
+			<main class="flex max-w-md flex-col items-center gap-3 text-center">
+				<h1 class="text-5xl font-semibold text-accent tabular-nums">{ strconv.Itoa(code) }</h1>
+				<p class="text-lg font-medium">{ message }</p>
+				<a href="/" class="btn-primary mt-2">Revenir au simulateur</a>
+			</main>
+		</body>
+	</html>
+}
+
+// field is a labelled input of a form, with its error or its hint below.
+type field struct {
+	Name, Label, Type, Autocomplete string
+	Hint                            string
+	Autofocus                       bool
+}
+
+templ input(in field, f form) {
+	<div class="flex flex-col gap-1.5">
+		<label for={ in.Name } class="text-sm font-medium text-slate-700">{ in.Label }</label>
+		<input
+			id={ in.Name }
+			name={ in.Name }
+			type={ in.Type }
+			autocomplete={ in.Autocomplete }
+			required
+			autofocus?={ in.Autofocus }
+			value={ f.Old[in.Name] }
+			if f.Errors[in.Name] != "" {
+				aria-invalid="true"
+				aria-describedby={ in.Name + "-error" }
+			}
+			class="input"
+		/>
+		if f.Errors[in.Name] != "" {
+			@fieldError(in.Name+"-error", f.Errors[in.Name])
+		} else if in.Hint != "" {
+			<p class="text-xs text-slate-500">{ in.Hint }</p>
+		}
+	</div>
+}
+
+templ fieldError(id, message string) {
+	<p id={ id } class="text-xs font-medium text-red-700">{ message }</p>
+}

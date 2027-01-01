@@ -1,0 +1,63 @@
+package web
+
+templ loginPage(p page, f form) {
+	@guestLayout(p) {
+		<form action="/login" method="post" class="flex flex-col gap-4" hx-disabled-elt="find button[type=submit]">
+			<input type="hidden" name="_csrf" value={ p.CSRF }/>
+			@input(field{Name: "email", Label: "Adresse e-mail", Type: "email", Autocomplete: "email", Autofocus: true}, f)
+			@input(field{Name: "password", Label: "Mot de passe", Type: "password", Autocomplete: "current-password"}, f)
+			<label class="flex items-center gap-2 text-sm text-slate-600">
+				<input type="checkbox" name="remember" value="1" class="size-4 accent-accent"/>
+				Rester connecté
+			</label>
+			<button type="submit" class="btn-primary">Se connecter</button>
+			<p class="text-center text-sm text-slate-500">
+				Pas encore de compte ?
+				<a href="/register" class="link">Créer un compte</a>
+			</p>
+		</form>
+	}
+}
+
+templ registerPage(p page, f form) {
+	@guestLayout(p) {
+		<form action="/register" method="post" class="flex flex-col gap-4" hx-disabled-elt="find button[type=submit]">
+			<input type="hidden" name="_csrf" value={ p.CSRF }/>
+			@input(field{Name: "name", Label: "Nom", Type: "text", Autocomplete: "name", Autofocus: true}, f)
+			@input(field{Name: "email", Label: "Adresse e-mail", Type: "email", Autocomplete: "email"}, f)
+			@input(field{Name: "password", Label: "Mot de passe", Type: "password", Autocomplete: "new-password", Hint: "Au moins 8 caractères."}, f)
+			@input(field{Name: "password_confirmation", Label: "Confirmez le mot de passe", Type: "password", Autocomplete: "new-password"}, f)
+			<button type="submit" class="btn-primary">Créer mon compte</button>
+			<p class="text-center text-sm text-slate-500">
+				Déjà un compte ?
+				<a href="/login" class="link">Se connecter</a>
+			</p>
+		</form>
+	}
+}
+
+templ accountPage(p page, f form) {
+	@appLayout(p) {
+		<section class="card flex flex-col items-start gap-4">
+			<div>
+				<h2 class="font-semibold">{ p.User.Name }</h2>
+				<p class="text-sm text-slate-500">{ p.User.Email } · depuis le { date(p.User.CreatedAt) }</p>
+			</div>
+			<p class="text-sm text-slate-600">Appareil perdu ou partagé ? Déconnectez tous les autres ; celui-ci reste connecté.</p>
+			<button type="button" hx-post="/account/sessions" hx-confirm="Déconnecter tous vos autres appareils ?" class="btn">
+				Déconnecter les autres appareils
+			</button>
+		</section>
+		<form action="/account/password" method="post" class="card flex flex-col gap-4" hx-disabled-elt="find button[type=submit]">
+			<input type="hidden" name="_csrf" value={ p.CSRF }/>
+			<div>
+				<h2 class="font-semibold">Mot de passe</h2>
+				<p class="text-sm text-slate-500">Le changer déconnecte aussi vos autres appareils.</p>
+			</div>
+			@input(field{Name: "current_password", Label: "Mot de passe actuel", Type: "password", Autocomplete: "current-password"}, f)
+			@input(field{Name: "password", Label: "Nouveau mot de passe", Type: "password", Autocomplete: "new-password", Hint: "Au moins 8 caractères."}, f)
+			@input(field{Name: "password_confirmation", Label: "Confirmez le nouveau mot de passe", Type: "password", Autocomplete: "new-password"}, f)
+			<button type="submit" class="btn-primary self-start">Changer le mot de passe</button>
+		</form>
+	}
+}

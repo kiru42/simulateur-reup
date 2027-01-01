@@ -1,0 +1,16 @@
+# go generate ./internal/adapters/sqlite regenerates gen/ from the migrations
+# and the queries.
+#
+# Two rules sqlc needs to bind the parameters right, which queries_test.go
+# checks: a query uses either ? or sqlc.arg, never both, and its sqlc.slice
+# comes after every other parameter.
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations
+    queries: queries
+    gen:
+      go:
+        package: gen
+        out: gen
+        emit_pointers_for_null_types: true
